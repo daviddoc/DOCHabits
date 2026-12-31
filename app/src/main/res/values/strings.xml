@@ -1,0 +1,78 @@
+<resources>
+    <string name="app_name">DOCHabits</string>
+
+    <!-- Navigation -->
+    <string name="nav_today">Hoy</string>
+    <string name="nav_sermef">SERMEF</string>
+    <string name="nav_progress">Progreso</string>
+    <string name="nav_hero">Héroe</string>
+
+    <!-- Today Screen -->
+    <string name="today_title">DOCHabits · Hoy</string>
+    <string name="today_add_habit">Nuevo hábito</string>
+    <string name="today_empty_title">Empieza tus hábitos hoy</string>
+    <string name="today_empty_subtitle">Crea hábitos de estudio, trabajo o cualquier categoría personalizada, o incorpora ejercicios con vídeo desde SERMEF para subir de nivel.</string>
+    <string name="today_go_sermef">Ejercicio SERMEF</string>
+    <string name="today_create_manual">Nuevo hábito</string>
+    <string name="habit_watch_video">Ver vídeo</string>
+    <string name="habit_comment_action">Comentar</string>
+    <string name="habit_edit_action">Editar</string>
+    <string name="habit_delete_action">Eliminar</string>
+    <string name="habit_completed_badge">COMPLETADO</string>
+    <string name="habit_pending_badge">PENDIENTE</string>
+
+    <!-- Session Dialog -->
+    <string name="session_dialog_title">Registrar sesión</string>
+    <string name="session_comment_label">Comentarios de la sesión</string>
+    <string name="session_comment_placeholder">Ej: Muy concentrado 45 min, o sin molestias en el ejercicio...</string>
+    <string name="session_effort_label">Esfuerzo percibido (opcional)</string>
+    <string name="effort_light">Suave</string>
+    <string name="effort_medium">Medio</string>
+    <string name="effort_intense">Intenso</string>
+    <string name="session_save">Guardar sesión</string>
+    <string name="session_unmark">Desmarcar hoy</string>
+    <string name="session_recent_notes">Notas anteriores</string>
+
+    <!-- Habit Form Dialog -->
+    <string name="habit_form_new_title">Nuevo hábito</string>
+    <string name="habit_form_sermef_title">Añadir ejercicio SERMEF</string>
+    <string name="habit_form_edit_title">Editar hábito</string>
+    <string name="habit_form_name_label">Nombre del hábito</string>
+    <string name="habit_form_category_label">Categoría</string>
+    <string name="habit_form_zone_label">Zona corporal (SERMEF)</string>
+    <string name="habit_form_url_label">Enlace SERMEF (opcional)</string>
+    <string name="habit_form_notes_label">Descripción o pauta breve</string>
+    <string name="habit_form_days_label">Días de la semana</string>
+    <string name="category_add_title">Nueva categoría</string>
+    <string name="category_manage_title">Gestionar categorías</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+
+    <!-- SERMEF Browser -->
+    <string name="sermef_title">Portal SERMEF</string>
+    <string name="sermef_capture_cta">Añadir a Ejercicio</string>
+    <string name="sermef_home">Inicio SERMEF</string>
+    <string name="sermef_back">Atrás</string>
+    <string name="sermef_forward">Adelante</string>
+    <string name="sermef_reload">Recargar</string>
+    <string name="sermef_open_external">Abrir en navegador</string>
+    <string name="sermef_tip">Navega por los programas y vídeos oficiales. Todo lo que añadas desde aquí se guarda en la categoría \"Ejercicio\".</string>
+
+    <!-- Progress Screen -->
+    <string name="progress_title">Estadísticas y Diario</string>
+    <string name="stat_streak">Racha actual</string>
+    <string name="stat_best_streak">Mejor racha</string>
+    <string name="stat_adherence">Adherencia 30d</string>
+    <string name="stat_sessions">Sesiones</string>
+    <string name="progress_heatmap_title">Calendario de actividad</string>
+    <string name="progress_effort_title">Evolución del esfuerzo (4 semanas)</string>
+    <string name="progress_journal_title">Diario de comentarios</string>
+    <string name="progress_all_habits">Todos</string>
+
+    <!-- Hero Screen -->
+    <string name="hero_title">Universo 16-Bit</string>
+    <string name="hero_theme_picker">Elige tu universo</string>
+    <string name="hero_achievements">Logros desbloqueables</string>
+    <string name="hero_name_label">Nombre del héroe</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "DOCHabits",
+  "description": "Habit tracker 100% local y gamificado en 16 bits con categorías personalizadas e integración con los vídeos de ejercicios.sermef.es.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
