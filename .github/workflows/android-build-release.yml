@@ -1,0 +1,205 @@
+name: Android Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Tipo de compilación (release genera APK + AAB; debug genera APK)"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+      create_release:
+        description: "Publicar además como GitHub Release"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Etiqueta de la release (ej. v1.0.0). Obligatoria si marcas publicar Release"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar DOCHabits (${{ inputs.build_type || 'release' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configurar Gradle con caché
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Aceptar licencias de Android SDK
+        shell: bash
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
+
+      - name: Dar permisos de ejecución a gradlew
+        shell: bash
+        run: chmod +x ./gradlew
+
+      - name: Preparar firma (Debug y Release)
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # 1. Restaurar debug.keystore desde debug.keystore.base64 (o generarlo si faltara)
+          if [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          # 2. Preparar keystore de Release (usa Secrets si están configurados;
+          #    si no, reutiliza la firma de debug.keystore con alias 'upload' para
+          #    que el APK sea instalable y actualizable sin configuración extra)
+          UPLOAD_KEYSTORE="${RUNNER_TEMP}/upload-key.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$UPLOAD_KEYSTORE"
+            echo "KEYSTORE_PATH=$UPLOAD_KEYSTORE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=production" >> "$GITHUB_ENV"
+            echo "Usando keystore de producción desde GitHub Secrets."
+          else
+            rm -f "$UPLOAD_KEYSTORE"
+            keytool -importkeystore \
+              -srckeystore debug.keystore \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -srckeypass android \
+              -destkeystore "$UPLOAD_KEYSTORE" \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destalias upload \
+              -destkeypass android \
+              -noprompt
+            echo "KEYSTORE_PATH=$UPLOAD_KEYSTORE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=default-debug-cert" >> "$GITHUB_ENV"
+            echo "Sin secrets de firma configurados: usando certificado consistente del repositorio."
+          fi
+
+      - name: Determinar etiqueta y tipo de compilación
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BUILD_TYPE: ${{ inputs.build_type }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          BUILD_TYPE="${INPUT_BUILD_TYPE:-release}"
+          CREATE_RELEASE="false"
+          TAG_NAME=""
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            BUILD_TYPE="release"
+            CREATE_RELEASE="true"
+            TAG_NAME="$REF_NAME"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CREATE_RELEASE" = "true" ]; then
+            CREATE_RELEASE="true"
+            if [ -n "$INPUT_RELEASE_TAG" ]; then
+              TAG_NAME="$INPUT_RELEASE_TAG"
+            else
+              TAG_NAME="v1.0.0-${GITHUB_RUN_NUMBER}"
+            fi
+          fi
+
+          VERSION_LABEL="${TAG_NAME:-run-${GITHUB_RUN_NUMBER}}"
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+          echo "create_release=$CREATE_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_label=$VERSION_LABEL" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar APK y AAB
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
+        run: |
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            ./gradlew :app:assembleDebug --stacktrace
+          else
+            ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+          fi
+
+      - name: Preparar archivos de salida y checksums SHA-256
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
+          VERSION_LABEL: ${{ steps.meta.outputs.version_label }}
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/dochabits-dist"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
+            cp "$APK_SRC" "$OUT_DIR/DOCHabits-${VERSION_LABEL}-debug.apk"
+          else
+            APK_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+            AAB_SRC=$(find app/build/outputs/bundle/release -maxdepth 2 -name "*.aab" | head -n 1)
+            cp "$APK_SRC" "$OUT_DIR/DOCHabits-${VERSION_LABEL}.apk"
+            cp "$AAB_SRC" "$OUT_DIR/DOCHabits-${VERSION_LABEL}.aab"
+          fi
+
+          (cd "$OUT_DIR" && sha256sum * > SHA256SUMS.txt)
+          ls -lh "$OUT_DIR"
+          echo "DIST_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+
+      - name: Subir artefacto de compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOCHabits-${{ steps.meta.outputs.version_label }}-${{ steps.meta.outputs.build_type }}
+          path: ${{ env.DIST_DIR }}/*
+          retention-days: 30
+
+      - name: Publicar GitHub Release
+        if: steps.meta.outputs.create_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: DOCHabits ${{ steps.meta.outputs.tag_name }}
+          generate_release_notes: true
+          files: ${{ env.DIST_DIR }}/*
