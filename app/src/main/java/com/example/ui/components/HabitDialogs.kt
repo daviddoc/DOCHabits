@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,12 +25,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -38,10 +44,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,11 +64,15 @@ import com.example.data.local.CATEGORY_PERSONAL
 import com.example.data.local.DateUtils
 import com.example.data.local.ExerciseHabitEntity
 import com.example.data.local.HabitCategoryEntity
+import com.example.data.local.HabitImageStorage
 import com.example.data.local.SessionLogEntity
 import com.example.data.model.AchievementMetricType
 import com.example.data.model.BodyZone
 import com.example.data.model.EffortLevel
 import com.example.data.repository.GamificationEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.designsystem.InkBadge
 import com.example.designsystem.InkCard
 import com.example.designsystem.InkDashedDivider
@@ -95,15 +108,18 @@ fun HabitFormDialog(
     initialZone: BodyZone = BodyZone.GENERAL,
     initialUrl: String = "",
     initialNotes: String = "",
+    initialImagePath: String = "",
     initialDaysMask: Int = 127,
     isSermefImport: Boolean = false,
     hasVideoDetected: Boolean = false,
     onCreateCategory: (name: String, onCreated: (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (title: String, categoryName: String, zone: BodyZone, url: String, notes: String, daysMask: Int) -> Unit
+    onSave: (title: String, categoryName: String, zone: BodyZone, url: String, notes: String, daysMask: Int, imagePath: String) -> Unit
 ) {
     val colors = InkTheme.colors
     val shapes = InkTheme.shapes
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isSermefHabit = isSermefImport || initialUrl.contains("sermef.es", ignoreCase = true)
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var selectedCategory by remember(initialCategory, isSermefHabit) {
@@ -112,11 +128,31 @@ fun HabitFormDialog(
     var selectedZone by remember(initialZone) { mutableStateOf(initialZone) }
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     var notes by remember(initialNotes) { mutableStateOf(initialNotes) }
+    var imagePath by remember(initialImagePath) { mutableStateOf(initialImagePath) }
     var daysMask by remember(initialDaysMask) { mutableIntStateOf(if (initialDaysMask == 0) 127 else initialDaysMask) }
     var showTitleError by remember { mutableStateOf(false) }
 
     var showInlineNewCategory by remember { mutableStateOf(false) }
     var newCategoryInput by remember { mutableStateOf("") }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        HabitImageStorage.copyPickedImageToInternal(context, uri)
+                    }
+                    if (!savedPath.isNullOrBlank()) {
+                        if (imagePath.isNotBlank() && imagePath != initialImagePath) {
+                            HabitImageStorage.deleteImageFile(context, imagePath)
+                        }
+                        imagePath = savedPath
+                    }
+                }
+            }
+        }
+    )
 
     val isExerciseCategory = selectedCategory.equals(CATEGORY_EXERCISE, ignoreCase = true)
     val dialogTitle = when {
@@ -137,7 +173,7 @@ fun HabitFormDialog(
                 val finalCategory = if (isSermefHabit) CATEGORY_EXERCISE else selectedCategory
                 val finalUrl = if (finalCategory.equals(CATEGORY_EXERCISE, ignoreCase = true)) url.trim() else ""
                 val finalZone = if (finalCategory.equals(CATEGORY_EXERCISE, ignoreCase = true)) selectedZone else BodyZone.GENERAL
-                onSave(title.trim(), finalCategory, finalZone, finalUrl, notes.trim(), daysMask)
+                onSave(title.trim(), finalCategory, finalZone, finalUrl, notes.trim(), daysMask, imagePath)
             }
         },
         dismissText = stringResource(R.string.action_cancel)
@@ -358,23 +394,134 @@ fun HabitFormDialog(
                 }
             }
 
+            // Spacious step-by-step explanation editor with quick bullet & numbered step helpers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "EXPLICACIÓN Y PASOS",
+                    style = InkTheme.typography.sectionHeader,
+                    color = colors.inkSecondary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                InkFilterChip(
+                    label = "+ Guion (- )",
+                    selected = false,
+                    onClick = {
+                        val prefix = if (notes.isBlank() || notes.endsWith("\n")) "- " else "\n- "
+                        notes += prefix
+                    },
+                    modifier = Modifier.testTag("habit_add_bullet_step")
+                )
+                InkFilterChip(
+                    label = "+ Paso (1.)",
+                    selected = false,
+                    onClick = {
+                        val nextNum = notes.lines().count { it.trim().matches(Regex("^\\d+[.)].*")) } + 1
+                        val prefix = if (notes.isBlank() || notes.endsWith("\n")) "$nextNum. " else "\n$nextNum. "
+                        notes += prefix
+                    },
+                    modifier = Modifier.testTag("habit_add_numbered_step")
+                )
+            }
+
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text(stringResource(R.string.habit_form_notes_label)) },
                 placeholder = {
                     Text(
-                        if (isExerciseCategory) "Ej: 3 series x 10 repeticiones, ritmo lento"
-                        else "Ej: Bloque de 50 minutos sin distracciones"
+                        if (isExerciseCategory) {
+                            "- Calentar 3 min\n- 3 series x 10 repeticiones\n- Descanso de 45 segundos"
+                        } else {
+                            "1. Preparar el material\n2. Bloque de 45 min sin móvil\n3. Repasar notas al terminar"
+                        }
                     )
                 },
-                maxLines = 3,
+                minLines = 4,
+                maxLines = 8,
                 colors = inkTextFieldColors(),
                 shape = shapes.control(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("habit_notes_input")
             )
+
+            // Explanatory Image Picker (zero-permission Android Photo Picker)
+            Text(
+                text = "IMAGEN EXPLICATIVA (OPCIONAL)",
+                style = InkTheme.typography.sectionHeader,
+                color = colors.inkSecondary
+            )
+
+            if (imagePath.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(shapes.control())
+                            .border(InkTheme.spacing.strokeStrong, colors.borderStrong, shapes.control())
+                            .testTag("habit_form_image_preview")
+                    ) {
+                        HabitImageView(
+                            imagePath = imagePath,
+                            contentDescription = "Vista previa de la imagen explicativa",
+                            maxDimension = 720,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(150.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        InkOutlinedButton(
+                            text = "Cambiar imagen",
+                            icon = Icons.Rounded.AddPhotoAlternate,
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("habit_change_image_button")
+                        )
+                        InkOutlinedButton(
+                            text = "Quitar",
+                            icon = Icons.Rounded.DeleteOutline,
+                            onClick = {
+                                if (imagePath != initialImagePath) {
+                                    HabitImageStorage.deleteImageFile(context, imagePath)
+                                }
+                                imagePath = ""
+                            },
+                            modifier = Modifier.testTag("habit_remove_image_button")
+                        )
+                    }
+                }
+            } else {
+                InkOutlinedButton(
+                    text = "Adjuntar imagen explicativa",
+                    icon = Icons.Rounded.AddPhotoAlternate,
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("habit_pick_image_button")
+                )
+            }
 
             if (isExerciseCategory) {
                 OutlinedTextField(
@@ -511,6 +658,8 @@ fun SessionCheckDialog(
     existingTodayLog: SessionLogEntity?,
     recentLogs: List<SessionLogEntity>,
     xpUnit: String,
+    baseSessionXp: Int = GamificationEngine.BASE_SESSION_XP,
+    isTimeMode: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (comment: String, effortLevel: Int, isDoubleEffort: Boolean) -> Unit,
     onUnmark: () -> Unit
@@ -521,7 +670,13 @@ fun SessionCheckDialog(
     var effortLevel by remember(existingTodayLog) { mutableIntStateOf(existingTodayLog?.effortLevel ?: 2) }
     var isDoubleEffort by remember(existingTodayLog) { mutableStateOf(existingTodayLog?.isDoubleEffort ?: false) }
 
-    val previewXp = GamificationEngine.calculateSessionXp(comment, effortLevel, isDoubleEffort)
+    val previewXp = GamificationEngine.calculateSessionXp(
+        comment = comment,
+        effortLevel = effortLevel,
+        isDoubleEffort = isDoubleEffort,
+        baseSessionXp = baseSessionXp,
+        isTimeMode = isTimeMode
+    )
 
     InkDialog(
         title = habit.title,
@@ -830,49 +985,200 @@ fun AchievementRuleDialog(
 fun DeleteHabitConfirmDialog(
     habitTitle: String,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+    onArchive: (() -> Unit)? = null,
+    onConfirmDelete: () -> Unit
 ) {
     val colors = InkTheme.colors
     val shapes = InkTheme.shapes
 
-    InkDialog(
-        title = "¿Eliminar hábito?",
-        onDismissRequest = onDismiss
-    ) {
-        Text(
-            text = "Se eliminará «$habitTitle» junto con su historial de sesiones y comentarios locales.",
-            style = InkTheme.typography.body,
-            color = colors.inkSecondary
-        )
-        Spacer(modifier = Modifier.height(18.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+    if (onArchive != null) {
+        InkDialog(
+            title = "Retirar hábito",
+            onDismissRequest = onDismiss
         ) {
-            InkOutlinedButton(
-                text = stringResource(R.string.action_cancel),
-                onClick = onDismiss
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(shapes.control())
-                    .background(colors.error, shapes.control())
-                    .clickable(onClick = onConfirm)
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
-                    .testTag("confirm_delete_habit_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.action_delete),
-                    style = InkTheme.typography.button,
-                    color = colors.paper,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "Puedes archivar «$habitTitle» para quitarlo de Hoy conservando todos tus puntos XP, nivel, rachas y comentarios en el historial.",
+                    style = InkTheme.typography.body,
+                    color = colors.ink
                 )
+                Text(
+                    text = "Si lo eliminas definitivamente, se borrará también su historial de sesiones.",
+                    style = InkTheme.typography.caption,
+                    color = colors.inkMuted
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                InkPrimaryButton(
+                    text = "Archivar (conserva XP y racha)",
+                    icon = Icons.Rounded.Archive,
+                    onClick = onArchive,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_archive_habit_button")
+                )
+
+                InkOutlinedButton(
+                    text = "Eliminar y borrar historial",
+                    icon = Icons.Rounded.DeleteOutline,
+                    onClick = onConfirmDelete,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_delete_habit_button")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    InkOutlinedButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("cancel_retire_habit_button")
+                    )
+                }
+            }
+        }
+    } else {
+        InkDialog(
+            title = "¿Eliminar definitivamente?",
+            onDismissRequest = onDismiss
+        ) {
+            Text(
+                text = "Se eliminará «$habitTitle» junto con su historial de sesiones, XP acumulado y comentarios locales.",
+                style = InkTheme.typography.body,
+                color = colors.inkSecondary
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                InkOutlinedButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = onDismiss
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(shapes.control())
+                        .background(colors.error, shapes.control())
+                        .clickable(onClick = onConfirmDelete)
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .testTag("confirm_delete_habit_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        style = InkTheme.typography.button,
+                        color = colors.paper,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArchivedHabitsDialog(
+    archivedHabits: List<ExerciseHabitEntity>,
+    onRestore: (ExerciseHabitEntity) -> Unit,
+    onDeletePermanently: (ExerciseHabitEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = InkTheme.colors
+
+    InkDialog(
+        title = stringResource(R.string.archived_habits_title),
+        onDismissRequest = onDismiss,
+        confirmText = stringResource(R.string.action_close),
+        confirmTestTag = "archived_habits_close_button",
+        onConfirm = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 400.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Conservan su XP, nivel, rachas y comentarios en tu progreso. Restáuralos cuando quieras volver a entrenarlos.",
+                style = InkTheme.typography.caption,
+                color = colors.inkMuted
+            )
+
+            if (archivedHabits.isEmpty()) {
+                InkCard(contentPadding = 14.dp) {
+                    Text(
+                        text = "No tienes hábitos archivados.",
+                        style = InkTheme.typography.subtitle,
+                        color = colors.inkMuted
+                    )
+                }
+            } else {
+                archivedHabits.forEach { habit ->
+                    InkCard(
+                        contentPadding = 12.dp,
+                        modifier = Modifier.testTag("archived_habit_row_${habit.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    InkBadge(text = habit.categoryName, inverted = false)
+                                    habit.archivedAtMillis?.let { ts ->
+                                        Text(
+                                            text = "Arch. ${DateUtils.formatDisplayShort(DateUtils.formatDateKey(ts))}",
+                                            style = InkTheme.typography.caption,
+                                            color = colors.inkMuted
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = habit.title,
+                                    style = InkTheme.typography.subtitle.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.ink,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            InkIconButton(
+                                icon = Icons.Rounded.Unarchive,
+                                contentDescription = stringResource(R.string.action_restore),
+                                bordered = true,
+                                onClick = { onRestore(habit) },
+                                modifier = Modifier.testTag("restore_archived_habit_${habit.id}")
+                            )
+                            InkIconButton(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_delete),
+                                bordered = false,
+                                onClick = { onDeletePermanently(habit) },
+                                modifier = Modifier.testTag("delete_archived_habit_${habit.id}")
+                            )
+                        }
+                    }
+                }
             }
         }
     }

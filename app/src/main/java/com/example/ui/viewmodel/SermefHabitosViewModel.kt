@@ -20,6 +20,8 @@ import com.example.data.model.UniverseTheme
 import com.example.data.model.WeeklyEffortPoint
 import com.example.data.repository.GamificationEngine
 import com.example.data.repository.HabitRepository
+import com.example.data.repository.ProgressExporter
+import com.example.data.repository.TimeModePlan
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +49,8 @@ data class JournalEntry(
     val log: SessionLogEntity,
     val habitTitle: String,
     val categoryName: String,
-    val bodyZone: BodyZone
+    val bodyZone: BodyZone,
+    val isArchivedHabit: Boolean = false
 )
 
 data class MainUiState(
@@ -59,6 +62,7 @@ data class MainUiState(
     val categories: List<HabitCategoryEntity> = emptyList(),
     val selectedTodayCategory: String? = null,
     val habits: List<ExerciseHabitEntity> = emptyList(),
+    val archivedHabits: List<ExerciseHabitEntity> = emptyList(),
     val todayItems: List<HabitWithTodayStatus> = emptyList(),
     val filteredTodayItems: List<HabitWithTodayStatus> = emptyList(),
     val allLogs: List<SessionLogEntity> = emptyList(),
@@ -71,6 +75,8 @@ data class MainUiState(
     val selectedHeatmapDateKey: String? = null,
     val pendingBrowserUrl: String? = null,
     val lastSermefUrl: String = PreferencesRepository.DEFAULT_SERMEF_URL,
+    val timeModeDays: Int = PreferencesRepository.DEFAULT_TIME_MODE_DAYS,
+    val timeModePlan: TimeModePlan = TimeModePlan(),
     val isCelebrating: Boolean = false,
     val snackbarMessage: String? = null
 )
@@ -80,6 +86,13 @@ private data class CoreDbSnapshot(
     val habits: List<ExerciseHabitEntity>,
     val logs: List<SessionLogEntity>,
     val achievementRules: List<AchievementRuleEntity>
+)
+
+private data class PrefsSnapshot(
+    val universe: UniverseTheme,
+    val charsByUniverse: Map<UniverseTheme, UniverseCharacter>,
+    val lastUrl: String,
+    val timeModeDays: Int
 )
 
 private data class LocalUiOverrides(
@@ -108,7 +121,7 @@ class SermefHabitosViewModel(
 
     private val coreDataFlow = combine(
         repository.categories,
-        repository.activeHabits,
+        repository.allHabits,
         repository.allLogs,
         repository.achievementRules
     ) { categories, habits, logs, rules ->
@@ -118,21 +131,31 @@ class SermefHabitosViewModel(
     private val prefsFlow = combine(
         preferences.selectedUniverse,
         preferences.selectedCharactersByUniverse,
-        preferences.lastSermefUrl
-    ) { universe, charsByUniverse, lastUrl ->
-        Triple(universe, charsByUniverse, lastUrl)
+        preferences.lastSermefUrl,
+        preferences.timeModeDays
+    ) { universe, charsByUniverse, lastUrl, timeModeDays ->
+        PrefsSnapshot(universe, charsByUniverse, lastUrl, timeModeDays)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
         coreDataFlow,
         prefsFlow,
         overrides
-    ) { db, (universe, charsByUniverse, lastUrl), ui ->
+    ) { db, prefs, ui ->
+        val universe = prefs.universe
+        val charsByUniverse = prefs.charsByUniverse
+        val lastUrl = prefs.lastUrl
+        val timeModeDays = prefs.timeModeDays
         val today = DateUtils.todayKey()
         val logsByHabit = db.logs.groupBy { it.habitId }
-        val habitMap = db.habits.associateBy { it.id }
+        val activeHabits = db.habits.filter { !it.isArchived }
+        val archivedHabits = db.habits
+            .filter { it.isArchived }
+            .sortedByDescending { it.archivedAtMillis ?: it.createdAtMillis }
+        val orderedAllHabits = activeHabits + archivedHabits
+        val habitMap = orderedAllHabits.associateBy { it.id }
 
-        val todayItems = db.habits.map { habit ->
+        val todayItems = activeHabits.map { habit ->
             val habitLogs = logsByHabit[habit.id].orEmpty()
             val todayLog = habitLogs.firstOrNull { it.dateKey == today }
             HabitWithTodayStatus(
@@ -157,11 +180,12 @@ class SermefHabitosViewModel(
         }
 
         val activeChar = charsByUniverse[universe] ?: universe.characterById(null)
-        val progress = GamificationEngine.computeHeroProgress(db.habits, db.logs, activeChar.storageKey)
+        val progress = GamificationEngine.computeHeroProgress(orderedAllHabits, db.logs, activeChar.storageKey)
         val evaluatedAchievements = GamificationEngine.evaluateAchievementRules(db.achievementRules, progress)
+        val timeModePlan = GamificationEngine.computeTimeModePlan(orderedAllHabits, timeModeDays)
 
         val validFilterId = ui.selectedStatsHabitId?.takeIf { habitMap.containsKey(it) }
-        val heatmap = GamificationEngine.computeHeatmap28Days(db.habits, db.logs, validFilterId)
+        val heatmap = GamificationEngine.computeHeatmap28Days(orderedAllHabits, db.logs, validFilterId)
         val weeklyEffort = GamificationEngine.computeWeeklyEffort4Weeks(db.logs, validFilterId)
 
         val journal = db.logs
@@ -175,7 +199,8 @@ class SermefHabitosViewModel(
                     log = log,
                     habitTitle = habit.title,
                     categoryName = habit.categoryName,
-                    bodyZone = BodyZone.fromKey(habit.bodyZone)
+                    bodyZone = BodyZone.fromKey(habit.bodyZone),
+                    isArchivedHabit = habit.isArchived
                 )
             }
 
@@ -187,7 +212,8 @@ class SermefHabitosViewModel(
             todayKey = today,
             categories = db.categories,
             selectedTodayCategory = activeCategoryFilter,
-            habits = db.habits,
+            habits = orderedAllHabits,
+            archivedHabits = archivedHabits,
             todayItems = todayItems,
             filteredTodayItems = filteredTodayItems,
             allLogs = db.logs,
@@ -200,6 +226,8 @@ class SermefHabitosViewModel(
             selectedHeatmapDateKey = ui.selectedHeatmapDateKey,
             pendingBrowserUrl = ui.pendingBrowserUrl,
             lastSermefUrl = lastUrl,
+            timeModeDays = timeModeDays,
+            timeModePlan = timeModePlan,
             isCelebrating = ui.isCelebrating,
             snackbarMessage = ui.snackbarMessage
         )
@@ -265,7 +293,8 @@ class SermefHabitosViewModel(
         bodyZone: BodyZone,
         sermefUrl: String,
         notes: String,
-        scheduledDaysMask: Int
+        scheduledDaysMask: Int,
+        imagePath: String = ""
     ) {
         viewModelScope.launch {
             repository.addHabit(
@@ -274,7 +303,8 @@ class SermefHabitosViewModel(
                 bodyZone = bodyZone,
                 sermefUrl = sermefUrl,
                 notes = notes,
-                scheduledDaysMask = scheduledDaysMask
+                scheduledDaysMask = scheduledDaysMask,
+                imagePath = imagePath
             )
             overrides.update { it.copy(snackbarMessage = "«${title.trim()}» añadido a $categoryName") }
         }
@@ -287,10 +317,99 @@ class SermefHabitosViewModel(
         }
     }
 
+    fun archiveHabit(habitId: Long, habitTitle: String) {
+        viewModelScope.launch {
+            repository.archiveHabit(habitId)
+            overrides.update { it.copy(snackbarMessage = "«$habitTitle» archivado · XP y racha conservados") }
+        }
+    }
+
+    fun restoreHabit(habitId: Long, habitTitle: String) {
+        viewModelScope.launch {
+            repository.restoreHabit(habitId)
+            overrides.update { it.copy(snackbarMessage = "«$habitTitle» restaurado a Hoy") }
+        }
+    }
+
     fun deleteHabit(habitId: Long, habitTitle: String) {
         viewModelScope.launch {
             repository.deleteHabit(habitId)
             overrides.update { it.copy(snackbarMessage = "«$habitTitle» eliminado") }
+        }
+    }
+
+    fun setTimeModeDays(days: Int) {
+        viewModelScope.launch {
+            preferences.setTimeModeDays(days)
+            val state = uiState.value
+            val plan = GamificationEngine.computeTimeModePlan(state.habits, days)
+            val msg = if (days > 0) {
+                "Modo tiempo: $days días (${plan.baseSessionXp} ${state.universe.xpUnit}/sesión)"
+            } else {
+                "Modo libre activado (25 ${state.universe.xpUnit} base/sesión)"
+            }
+            overrides.update { it.copy(snackbarMessage = msg) }
+        }
+    }
+
+    fun buildExportMarkdown(): String {
+        val state = uiState.value
+        return ProgressExporter.buildPlainTextReport(
+            universe = state.universe,
+            selectedCharacter = state.selectedCharacter,
+            heroProgress = state.heroProgress,
+            timeModePlan = state.timeModePlan,
+            habits = state.habits,
+            logs = state.allLogs,
+            achievements = state.achievements
+        )
+    }
+
+    fun notifyMessage(message: String) {
+        overrides.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun resetHabitProgress(habit: ExerciseHabitEntity) {
+        viewModelScope.launch {
+            repository.resetHabitHistory(habit.id)
+            overrides.update { it.copy(snackbarMessage = "Historial de «${habit.title}» reiniciado") }
+        }
+    }
+
+    fun resetCharacterProgress(character: UniverseCharacter) {
+        viewModelScope.launch {
+            val isCurrent = uiState.value.selectedCharacter.storageKey == character.storageKey
+            repository.resetCharacterHistory(
+                characterKey = character.storageKey,
+                clearLegacyFallback = isCurrent
+            )
+            overrides.update { it.copy(snackbarMessage = "Progreso de ${character.displayName} reiniciado a Nv. 1") }
+        }
+    }
+
+    fun resetAllProgress() {
+        viewModelScope.launch {
+            repository.resetAllProgress()
+            overrides.update {
+                it.copy(
+                    selectedHeatmapDateKey = null,
+                    snackbarMessage = "Todo el progreso reiniciado · Tus hábitos siguen intactos"
+                )
+            }
+        }
+    }
+
+    fun resetEverything(onClearImages: () -> Unit) {
+        viewModelScope.launch {
+            repository.resetEverything()
+            preferences.resetAllPreferences()
+            onClearImages()
+            overrides.update {
+                LocalUiOverrides(
+                    currentTab = AppTab.TODAY,
+                    snackbarMessage = "Reinicio total completado"
+                )
+            }
         }
     }
 
@@ -304,13 +423,16 @@ class SermefHabitosViewModel(
         viewModelScope.launch {
             val state = uiState.value
             val character = state.selectedCharacter
+            val plan = state.timeModePlan
             val result = repository.saveSession(
                 habitId = habitId,
                 dateKey = dateKey,
                 comment = comment,
                 effortLevel = effortLevel,
                 isDoubleEffort = isDoubleEffort,
-                activeCharacterKey = character.storageKey
+                activeCharacterKey = character.storageKey,
+                baseSessionXp = plan.baseSessionXp,
+                isTimeMode = plan.isTimeMode
             )
             val universe = state.universe
             val effectiveLevel = result.leveledUpTo ?: state.heroProgress.level
@@ -338,9 +460,12 @@ class SermefHabitosViewModel(
         viewModelScope.launch {
             val state = uiState.value
             val character = state.selectedCharacter
+            val plan = state.timeModePlan
             val result = repository.toggleDoubleEffortToday(
                 habitId = habitId,
-                activeCharacterKey = character.storageKey
+                activeCharacterKey = character.storageKey,
+                baseSessionXp = plan.baseSessionXp,
+                isTimeMode = plan.isTimeMode
             )
             val universe = state.universe
             val effectiveLevel = result.leveledUpTo ?: state.heroProgress.level

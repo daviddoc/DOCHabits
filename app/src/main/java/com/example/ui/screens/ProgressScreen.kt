@@ -123,7 +123,7 @@ fun ProgressScreen(
                         )
                         uiState.habits.forEach { habit ->
                             InkFilterChip(
-                                label = habit.title,
+                                label = if (habit.isArchived) "${habit.title} (Arch.)" else habit.title,
                                 selected = uiState.selectedStatsHabitId == habit.id,
                                 onClick = { onSelectHabitFilter(habit.id) }
                             )
@@ -752,6 +752,9 @@ private fun JournalEntryCard(
                     color = colors.inkSecondary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (entry.isArchivedHabit) {
+                        InkBadge(text = "Archivado", inverted = false)
+                    }
                     if (entry.log.isDoubleEffort) {
                         InkBadge(text = "×2", inverted = true)
                     }

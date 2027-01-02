@@ -31,6 +31,7 @@ class HabitRepository(
 ) {
     val categories: Flow<List<HabitCategoryEntity>> = categoryDao.observeCategories()
     val activeHabits: Flow<List<ExerciseHabitEntity>> = habitDao.observeActiveHabits()
+    val allHabits: Flow<List<ExerciseHabitEntity>> = habitDao.observeAllHabits()
     val allLogs: Flow<List<SessionLogEntity>> = sessionLogDao.observeAllLogs()
     val achievementRules: Flow<List<AchievementRuleEntity>> = achievementRuleDao.observeRules()
 
@@ -180,7 +181,8 @@ class HabitRepository(
         bodyZone: BodyZone,
         sermefUrl: String,
         notes: String,
-        scheduledDaysMask: Int
+        scheduledDaysMask: Int,
+        imagePath: String = ""
     ) {
         val cleanTitle = title.trim().ifEmpty { "Nuevo hábito" }
         val cleanUrl = sermefUrl.trim()
@@ -202,7 +204,8 @@ class HabitRepository(
                 bodyZone = if (effectiveCategory.equals(CATEGORY_EXERCISE, ignoreCase = true)) bodyZone.name else BodyZone.GENERAL.name,
                 sermefUrl = cleanUrl,
                 notes = notes.trim(),
-                scheduledDaysMask = cleanDays
+                scheduledDaysMask = cleanDays,
+                imagePath = imagePath.trim()
             )
         )
     }
@@ -223,8 +226,41 @@ class HabitRepository(
         )
     }
 
+    suspend fun archiveHabit(habitId: Long) {
+        habitDao.archiveHabitById(habitId, System.currentTimeMillis())
+    }
+
+    suspend fun restoreHabit(habitId: Long) {
+        habitDao.restoreHabitById(habitId)
+    }
+
     suspend fun deleteHabit(habitId: Long) {
         habitDao.deleteHabitById(habitId)
+    }
+
+    suspend fun resetHabitHistory(habitId: Long) {
+        sessionLogDao.deleteLogsForHabit(habitId)
+    }
+
+    suspend fun resetCharacterHistory(characterKey: String, clearLegacyFallback: Boolean) {
+        sessionLogDao.deleteLogsForCharacter(characterKey)
+        if (clearLegacyFallback) {
+            sessionLogDao.deleteLegacyEmptyCharacterLogs()
+        }
+    }
+
+    suspend fun resetAllProgress() {
+        sessionLogDao.deleteAllLogs()
+        achievementRuleDao.resetAllUnlocked()
+    }
+
+    suspend fun resetEverything() {
+        sessionLogDao.deleteAllLogs()
+        habitDao.deleteAllHabits()
+        categoryDao.deleteAllCustomCategories()
+        achievementRuleDao.deleteAllRules()
+        ensureDefaultCategories()
+        ensureDefaultAchievementRules()
     }
 
     suspend fun saveSession(
@@ -233,15 +269,23 @@ class HabitRepository(
         comment: String,
         effortLevel: Int,
         isDoubleEffort: Boolean,
-        activeCharacterKey: String
+        activeCharacterKey: String,
+        baseSessionXp: Int = GamificationEngine.BASE_SESSION_XP,
+        isTimeMode: Boolean = false
     ): SessionSaveResult {
-        val habitsBefore = habitDao.observeActiveHabits().first()
+        val habitsBefore = habitDao.observeAllHabits().first()
         val logsBefore = sessionLogDao.observeAllLogs().first()
         val levelBefore = GamificationEngine.computeHeroProgress(habitsBefore, logsBefore, activeCharacterKey).level
 
         val existing = sessionLogDao.getLogForHabitOnDate(habitId, dateKey)
         val assignedCharacterKey = existing?.characterKey?.ifBlank { activeCharacterKey } ?: activeCharacterKey
-        val xp = GamificationEngine.calculateSessionXp(comment, effortLevel, isDoubleEffort)
+        val xp = GamificationEngine.calculateSessionXp(
+            comment = comment,
+            effortLevel = effortLevel,
+            isDoubleEffort = isDoubleEffort,
+            baseSessionXp = baseSessionXp,
+            isTimeMode = isTimeMode
+        )
         val entity = SessionLogEntity(
             id = existing?.id ?: 0,
             habitId = habitId,
@@ -255,7 +299,7 @@ class HabitRepository(
         )
         sessionLogDao.upsertLog(entity)
 
-        val habitsAfter = habitDao.observeActiveHabits().first()
+        val habitsAfter = habitDao.observeAllHabits().first()
         val logsAfter = sessionLogDao.observeAllLogs().first()
         val levelAfter = GamificationEngine.computeHeroProgress(habitsAfter, logsAfter, activeCharacterKey).level
         val newlyUnlocked = syncAchievementRules(activeCharacterKey)
@@ -276,6 +320,8 @@ class HabitRepository(
     suspend fun toggleDoubleEffortToday(
         habitId: Long,
         activeCharacterKey: String,
+        baseSessionXp: Int = GamificationEngine.BASE_SESSION_XP,
+        isTimeMode: Boolean = false,
         dateKey: String = DateUtils.todayKey()
     ): SessionSaveResult {
         val existing = sessionLogDao.getLogForHabitOnDate(habitId, dateKey)
@@ -286,7 +332,9 @@ class HabitRepository(
             comment = existing?.comment ?: "",
             effortLevel = existing?.effortLevel ?: 2,
             isDoubleEffort = nextDouble,
-            activeCharacterKey = activeCharacterKey
+            activeCharacterKey = activeCharacterKey,
+            baseSessionXp = baseSessionXp,
+            isTimeMode = isTimeMode
         )
     }
 
@@ -295,7 +343,7 @@ class HabitRepository(
     }
 
     private suspend fun syncAchievementRules(activeCharacterKey: String): List<AchievementRuleEntity> {
-        val habits = habitDao.observeActiveHabits().first()
+        val habits = habitDao.observeAllHabits().first()
         val logs = sessionLogDao.observeAllLogs().first()
         val rules = achievementRuleDao.getAllRules()
         val progress = GamificationEngine.computeHeroProgress(habits, logs, activeCharacterKey)

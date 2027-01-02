@@ -19,6 +19,9 @@ interface CategoryDao {
     @Query("DELETE FROM habit_categories WHERE id = :categoryId AND isSystemExercise = 0")
     suspend fun deleteCustomCategoryById(categoryId: Long)
 
+    @Query("DELETE FROM habit_categories WHERE isSystemExercise = 0")
+    suspend fun deleteAllCustomCategories()
+
     @Query("SELECT COUNT(*) FROM habit_categories")
     suspend fun countCategories(): Int
 }
@@ -43,8 +46,17 @@ interface HabitDao {
     @Query("DELETE FROM exercise_habits WHERE id = :habitId")
     suspend fun deleteHabitById(habitId: Long)
 
+    @Query("UPDATE exercise_habits SET isArchived = 1, archivedAtMillis = :archivedAtMillis WHERE id = :habitId")
+    suspend fun archiveHabitById(habitId: Long, archivedAtMillis: Long)
+
+    @Query("UPDATE exercise_habits SET isArchived = 0, archivedAtMillis = NULL WHERE id = :habitId")
+    suspend fun restoreHabitById(habitId: Long)
+
     @Query("UPDATE exercise_habits SET categoryName = :newCategory WHERE categoryName = :oldCategory")
     suspend fun reassignCategory(oldCategory: String, newCategory: String)
+
+    @Query("DELETE FROM exercise_habits")
+    suspend fun deleteAllHabits()
 }
 
 @Dao
@@ -66,6 +78,18 @@ interface SessionLogDao {
 
     @Query("DELETE FROM session_logs WHERE habitId = :habitId AND dateKey = :dateKey")
     suspend fun deleteLogForHabitOnDate(habitId: Long, dateKey: String)
+
+    @Query("DELETE FROM session_logs WHERE habitId = :habitId")
+    suspend fun deleteLogsForHabit(habitId: Long)
+
+    @Query("DELETE FROM session_logs WHERE characterKey = :characterKey")
+    suspend fun deleteLogsForCharacter(characterKey: String)
+
+    @Query("DELETE FROM session_logs WHERE characterKey = ''")
+    suspend fun deleteLegacyEmptyCharacterLogs()
+
+    @Query("DELETE FROM session_logs")
+    suspend fun deleteAllLogs()
 }
 
 @Dao
@@ -96,6 +120,12 @@ interface AchievementRuleDao {
 
     @Query("UPDATE achievement_rules SET isUnlocked = 1, unlockedAtMillis = :unlockedAt WHERE id = :ruleId")
     suspend fun markUnlocked(ruleId: Long, unlockedAt: Long)
+
+    @Query("UPDATE achievement_rules SET isUnlocked = 0, unlockedAtMillis = NULL")
+    suspend fun resetAllUnlocked()
+
+    @Query("DELETE FROM achievement_rules")
+    suspend fun deleteAllRules()
 
     @Query("SELECT COUNT(*) FROM achievement_rules")
     suspend fun countRules(): Int

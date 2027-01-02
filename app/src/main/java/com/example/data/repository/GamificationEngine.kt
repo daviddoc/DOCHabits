@@ -12,6 +12,20 @@ import com.example.data.model.HeroProgress
 import com.example.data.model.UniverseTheme
 import com.example.data.model.WeeklyEffortPoint
 
+import kotlin.math.ceil
+
+data class TimeModePlan(
+    val targetDays: Int = 30,
+    val baseSessionXp: Int = GamificationEngine.BASE_SESSION_XP,
+    val expectedSessions: Int = 30,
+    val estimatedDaysToMax: Int = 30,
+    val activeHabitsCount: Int = 0,
+    val weeklySessions: Int = 0
+) {
+    val isTimeMode: Boolean
+        get() = targetDays > 0
+}
+
 object GamificationEngine {
 
     const val BASE_SESSION_XP = 25
@@ -19,14 +33,64 @@ object GamificationEngine {
     const val EFFORT_INTENSE_BONUS_XP = 5
     const val DOUBLE_EFFORT_MULTIPLIER = 2
 
+    /** Total XP needed to evolve from Nv. 1 to Nv. 7 (100+140+180+220+260+300 = 1200). */
+    val MAX_LEVEL_TOTAL_XP: Int =
+        (1 until UniverseTheme.MAX_CHARACTER_LEVEL).sumOf { xpRequiredForLevel(it) }
+
+    /**
+     * Computes integer-only XP per session so completing all scheduled active habits
+     * reaches MAX level (Nv. 7) in approximately [targetDays] (30, 45, or 60).
+     * Uses integer division so decimals never appear and any small rounding drift
+     * results in an extra day or two rather than finishing early.
+     */
+    fun computeTimeModePlan(
+        habits: List<ExerciseHabitEntity>,
+        targetDays: Int
+    ): TimeModePlan {
+        val activeHabits = habits.filter { !it.isArchived }
+        val weeklySessions = activeHabits.sumOf { habit ->
+            Integer.bitCount(habit.scheduledDaysMask and 127).coerceAtLeast(1)
+        }
+        if (targetDays <= 0) {
+            return TimeModePlan(
+                targetDays = 0,
+                baseSessionXp = BASE_SESSION_XP,
+                expectedSessions = 0,
+                estimatedDaysToMax = 0,
+                activeHabitsCount = activeHabits.size,
+                weeklySessions = weeklySessions
+            )
+        }
+
+        val effectiveWeekly = if (weeklySessions > 0) weeklySessions else 7
+        val expectedSessions = ceil(effectiveWeekly * (targetDays / 7.0)).toInt().coerceAtLeast(1)
+        val baseXp = (MAX_LEVEL_TOTAL_XP / expectedSessions).coerceAtLeast(1)
+        val sessionsToMax = ceil(MAX_LEVEL_TOTAL_XP.toDouble() / baseXp.toDouble()).toInt()
+        val estimatedDays = ceil(sessionsToMax * 7.0 / effectiveWeekly.toDouble()).toInt()
+            .coerceAtLeast(targetDays)
+
+        return TimeModePlan(
+            targetDays = targetDays,
+            baseSessionXp = baseXp,
+            expectedSessions = expectedSessions,
+            estimatedDaysToMax = estimatedDays,
+            activeHabitsCount = activeHabits.size,
+            weeklySessions = weeklySessions
+        )
+    }
+
     fun calculateSessionXp(
         comment: String,
         effortLevel: Int,
-        isDoubleEffort: Boolean = false
+        isDoubleEffort: Boolean = false,
+        baseSessionXp: Int = BASE_SESSION_XP,
+        isTimeMode: Boolean = false
     ): Int {
-        var xp = BASE_SESSION_XP
-        if (comment.trim().length >= 3) xp += COMMENT_BONUS_XP
-        if (effortLevel >= 3) xp += EFFORT_INTENSE_BONUS_XP
+        var xp = if (isTimeMode) baseSessionXp.coerceAtLeast(1) else BASE_SESSION_XP
+        if (!isTimeMode) {
+            if (comment.trim().length >= 3) xp += COMMENT_BONUS_XP
+            if (effortLevel >= 3) xp += EFFORT_INTENSE_BONUS_XP
+        }
         return if (isDoubleEffort) xp * DOUBLE_EFFORT_MULTIPLIER else xp
     }
 
@@ -112,6 +176,21 @@ object GamificationEngine {
         return result
     }
 
+    /**
+     * Returns true if [habit] was active on calendar day [dayKey] ("yyyy-MM-dd"):
+     * - Never active on days before its creation date (so adding a habit never alters past days).
+     * - If archived, remains historically active on days strictly before its archive date,
+     *   and stops counting from the archive day onward (so archiving never penalizes future days).
+     */
+    fun isHabitActiveOnDay(habit: ExerciseHabitEntity, dayKey: String): Boolean {
+        val createdKey = DateUtils.formatDateKey(habit.createdAtMillis)
+        if (dayKey < createdKey) return false
+        if (!habit.isArchived) return true
+        val archivedMillis = habit.archivedAtMillis ?: return false
+        val archivedKey = DateUtils.formatDateKey(archivedMillis)
+        return dayKey < archivedKey
+    }
+
     fun computeHeroProgress(
         habits: List<ExerciseHabitEntity>,
         logs: List<SessionLogEntity>,
@@ -122,17 +201,15 @@ object GamificationEngine {
         val globalTotalXp = logs.sumOf { it.xpEarned }
         val (currentStreak, bestStreak) = computeStreaks(logs)
 
-        // 30-day adherence over scheduled habits
+        // 30-day adherence over habits that were active & scheduled on each day
         val logsByDate = logs.groupBy { it.dateKey }
         var totalScheduled = 0
         var totalCompleted = 0
         if (habits.isNotEmpty()) {
             for (d in -29..0) {
                 val key = DateUtils.offsetDaysFromToday(d)
-                val dayMillisEnd = DateUtils.parseDateKey(key).timeInMillis + 12L * 60L * 60L * 1000L
                 val scheduledForDay = habits.count { habit ->
-                    !habit.isArchived &&
-                        habit.createdAtMillis <= dayMillisEnd &&
+                    isHabitActiveOnDay(habit, key) &&
                         DateUtils.isHabitScheduledOn(habit.scheduledDaysMask, key)
                 }
                 if (scheduledForDay > 0) {
@@ -181,7 +258,7 @@ object GamificationEngine {
         filterHabitId: Long? = null
     ): List<DailyActivityCell> {
         val filteredHabits = if (filterHabitId == null) {
-            habits.filter { !it.isArchived }
+            habits
         } else {
             habits.filter { it.id == filterHabitId }
         }
@@ -192,7 +269,10 @@ object GamificationEngine {
         return (-27..0).map { offset ->
             val key = DateUtils.offsetDaysFromToday(offset)
             val dayLogs = logsByDate[key].orEmpty()
-            val scheduledCount = filteredHabits.count { DateUtils.isHabitScheduledOn(it.scheduledDaysMask, key) }
+            val scheduledCount = filteredHabits.count { habit ->
+                isHabitActiveOnDay(habit, key) &&
+                    DateUtils.isHabitScheduledOn(habit.scheduledDaysMask, key)
+            }
             val avgEffort = if (dayLogs.isEmpty()) 0f else dayLogs.map { it.effortLevel }.average().toFloat()
             DailyActivityCell(
                 dateKey = key,

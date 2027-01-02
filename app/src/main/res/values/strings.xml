@@ -48,6 +48,10 @@
     <string name="action_save">Guardar</string>
     <string name="action_cancel">Cancelar</string>
     <string name="action_delete">Eliminar</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_archive">Archivar</string>
+    <string name="action_restore">Restaurar</string>
+    <string name="archived_habits_title">Hábitos archivados</string>
 
     <!-- SERMEF Browser -->
     <string name="sermef_title">Portal SERMEF</string>

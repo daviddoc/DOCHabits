@@ -29,7 +29,9 @@ data class ExerciseHabitEntity(
     val notes: String = "",
     val scheduledDaysMask: Int = 127,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+    val archivedAtMillis: Long? = null,
+    val imagePath: String = ""
 )
 
 @Entity(

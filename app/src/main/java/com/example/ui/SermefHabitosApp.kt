@@ -1,6 +1,8 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -40,10 +42,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,15 +57,20 @@ import com.example.R
 import com.example.data.local.AchievementRuleEntity
 import com.example.data.local.CATEGORY_EXERCISE
 import com.example.data.local.CATEGORY_PERSONAL
+import com.example.data.local.DateUtils
 import com.example.data.local.ExerciseHabitEntity
+import com.example.data.local.HabitImageStorage
 import com.example.data.model.BodyZone
 import com.example.data.model.CapturedSermefPage
 import com.example.designsystem.InkHairlineDivider
 import com.example.designsystem.InkTheme
 import com.example.ui.components.AchievementRuleDialog
+import com.example.ui.components.ArchivedHabitsDialog
 import com.example.ui.components.DeleteHabitConfirmDialog
 import com.example.ui.components.HabitFormDialog
+import com.example.ui.components.HabitGuideDialog
 import com.example.ui.components.ManageCategoriesDialog
+import com.example.ui.components.ResetProgressDialog
 import com.example.ui.components.SessionCheckDialog
 import com.example.ui.screens.HeroScreen
 import com.example.ui.screens.ProgressScreen
@@ -71,6 +80,9 @@ import com.example.ui.theme.SermefHabitosTheme
 import com.example.ui.viewmodel.AppTab
 import com.example.ui.viewmodel.HabitWithTodayStatus
 import com.example.ui.viewmodel.SermefHabitosViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class NavDestination(
     val tab: AppTab,
@@ -91,15 +103,47 @@ private val Destinations = listOf(
 fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var showManualAddDialog by remember { mutableStateOf(false) }
     var showManageCategoriesDialog by remember { mutableStateOf(false) }
+    var showArchivedHabitsDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
     var capturedPageForDialog by remember { mutableStateOf<CapturedSermefPage?>(null) }
     var editingHabit by remember { mutableStateOf<ExerciseHabitEntity?>(null) }
     var deletingHabit by remember { mutableStateOf<ExerciseHabitEntity?>(null) }
+    var guideHabit by remember { mutableStateOf<ExerciseHabitEntity?>(null) }
     var sessionDialogHabitId by remember { mutableStateOf<Long?>(null) }
     var showAddAchievementDialog by remember { mutableStateOf(false) }
     var editingAchievementRule by remember { mutableStateOf<AchievementRuleEntity?>(null) }
+
+    val exportMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+        onResult = { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val markdown = viewModel.buildExportMarkdown()
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(markdown.toByteArray(Charsets.UTF_8))
+                            }
+                            true
+                        }.getOrDefault(false)
+                    }
+                    viewModel.notifyMessage(
+                        if (ok) "Copia exportada en texto plano (.md)"
+                        else "No se pudo guardar el archivo de exportación"
+                    )
+                }
+            }
+        }
+    )
+
+    val triggerExportMarkdown = {
+        exportMarkdownLauncher.launch("DOCHabits_progreso_${DateUtils.todayKey()}.md")
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -264,9 +308,11 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                                 onOpenVideoUrl = { url -> viewModel.openSermefUrl(url) },
                                 onAddManualHabit = { showManualAddDialog = true },
                                 onOpenManageCategories = { showManageCategoriesDialog = true },
+                                onOpenArchivedHabits = { showArchivedHabitsDialog = true },
                                 onSelectCategoryFilter = { viewModel.selectTodayCategory(it) },
                                 onEditHabit = { editingHabit = it },
                                 onDeleteHabit = { deletingHabit = it },
+                                onOpenHabitGuide = { guideHabit = it },
                                 onOpenSessionDialog = { item: HabitWithTodayStatus ->
                                     sessionDialogHabitId = item.habit.id
                                 },
@@ -296,6 +342,9 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                                 uiState = uiState,
                                 onSelectUniverse = { viewModel.selectUniverse(it) },
                                 onSelectCharacter = { viewModel.selectCharacter(it) },
+                                onSelectTimeModeDays = { viewModel.setTimeModeDays(it) },
+                                onExportProgressClick = triggerExportMarkdown,
+                                onOpenResetDialog = { showResetDialog = true },
                                 onAddAchievementClick = { showAddAchievementDialog = true },
                                 onEditAchievementClick = { editingAchievementRule = it },
                                 onToggleAchievementEnabled = { viewModel.toggleAchievementRuleEnabled(it) },
@@ -330,8 +379,8 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                     hasVideoDetected = captured.hasVideo,
                     onCreateCategory = { name, onCreated -> viewModel.addCategory(name, onCreated) },
                     onDismiss = { capturedPageForDialog = null },
-                    onSave = { title, categoryName, zone, url, notes, daysMask ->
-                        viewModel.addHabit(title, categoryName, zone, url, notes, daysMask)
+                    onSave = { title, categoryName, zone, url, notes, daysMask, imagePath ->
+                        viewModel.addHabit(title, categoryName, zone, url, notes, daysMask, imagePath)
                         capturedPageForDialog = null
                     }
                 )
@@ -348,8 +397,8 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                     isSermefImport = false,
                     onCreateCategory = { name, onCreated -> viewModel.addCategory(name, onCreated) },
                     onDismiss = { showManualAddDialog = false },
-                    onSave = { title, categoryName, zone, url, notes, daysMask ->
-                        viewModel.addHabit(title, categoryName, zone, url, notes, daysMask)
+                    onSave = { title, categoryName, zone, url, notes, daysMask, imagePath ->
+                        viewModel.addHabit(title, categoryName, zone, url, notes, daysMask, imagePath)
                         showManualAddDialog = false
                     }
                 )
@@ -365,11 +414,15 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                     initialZone = BodyZone.fromKey(habitToEdit.bodyZone),
                     initialUrl = habitToEdit.sermefUrl,
                     initialNotes = habitToEdit.notes,
+                    initialImagePath = habitToEdit.imagePath,
                     initialDaysMask = habitToEdit.scheduledDaysMask,
                     isSermefImport = habitToEdit.sermefUrl.contains("sermef.es", ignoreCase = true),
                     onCreateCategory = { name, onCreated -> viewModel.addCategory(name, onCreated) },
                     onDismiss = { editingHabit = null },
-                    onSave = { title, categoryName, zone, url, notes, daysMask ->
+                    onSave = { title, categoryName, zone, url, notes, daysMask, imagePath ->
+                        if (habitToEdit.imagePath.isNotBlank() && habitToEdit.imagePath != imagePath) {
+                            HabitImageStorage.deleteImageFile(context, habitToEdit.imagePath)
+                        }
                         viewModel.updateHabit(
                             habitToEdit.copy(
                                 title = title,
@@ -377,11 +430,63 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                                 bodyZone = zone.name,
                                 sermefUrl = url,
                                 notes = notes,
-                                scheduledDaysMask = daysMask
+                                scheduledDaysMask = daysMask,
+                                imagePath = imagePath
                             )
                         )
                         editingHabit = null
                     }
+                )
+            }
+
+            val habitForGuide = guideHabit
+            if (habitForGuide != null) {
+                HabitGuideDialog(
+                    habit = habitForGuide,
+                    onOpenVideo = {
+                        guideHabit = null
+                        viewModel.openSermefUrl(habitForGuide.sermefUrl)
+                    },
+                    onEdit = {
+                        guideHabit = null
+                        editingHabit = habitForGuide
+                    },
+                    onDismiss = { guideHabit = null }
+                )
+            }
+
+            if (showResetDialog) {
+                ResetProgressDialog(
+                    habits = uiState.habits,
+                    logs = uiState.allLogs,
+                    activeCharacter = uiState.selectedCharacter,
+                    heroProgress = uiState.heroProgress,
+                    onExportPlainText = triggerExportMarkdown,
+                    onResetHabit = { viewModel.resetHabitProgress(it) },
+                    onResetCharacter = { viewModel.resetCharacterProgress(it) },
+                    onResetAllProgress = { viewModel.resetAllProgress() },
+                    onResetEverything = {
+                        viewModel.resetEverything {
+                            HabitImageStorage.deleteAllImages(context)
+                        }
+                    },
+                    onDismiss = { showResetDialog = false }
+                )
+            }
+
+            if (showArchivedHabitsDialog) {
+                ArchivedHabitsDialog(
+                    archivedHabits = uiState.archivedHabits,
+                    onRestore = { habit ->
+                        viewModel.restoreHabit(habit.id, habit.title)
+                        if (uiState.archivedHabits.size <= 1) {
+                            showArchivedHabitsDialog = false
+                        }
+                    },
+                    onDeletePermanently = { habit ->
+                        deletingHabit = habit
+                    },
+                    onDismiss = { showArchivedHabitsDialog = false }
                 )
             }
 
@@ -390,7 +495,16 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                 DeleteHabitConfirmDialog(
                     habitTitle = habitToDelete.title,
                     onDismiss = { deletingHabit = null },
-                    onConfirm = {
+                    onArchive = if (!habitToDelete.isArchived) {
+                        {
+                            viewModel.archiveHabit(habitToDelete.id, habitToDelete.title)
+                            deletingHabit = null
+                        }
+                    } else null,
+                    onConfirmDelete = {
+                        if (habitToDelete.imagePath.isNotBlank()) {
+                            HabitImageStorage.deleteImageFile(context, habitToDelete.imagePath)
+                        }
                         viewModel.deleteHabit(habitToDelete.id, habitToDelete.title)
                         deletingHabit = null
                     }
@@ -406,6 +520,8 @@ fun SermefHabitosApp(viewModel: SermefHabitosViewModel) {
                     existingTodayLog = activeSessionItem.todayLog,
                     recentLogs = activeSessionItem.recentLogs,
                     xpUnit = uiState.universe.xpUnit,
+                    baseSessionXp = uiState.timeModePlan.baseSessionXp,
+                    isTimeMode = uiState.timeModePlan.isTimeMode,
                     onDismiss = { sessionDialogHabitId = null },
                     onSave = { comment, effortLevel, isDoubleEffort ->
                         viewModel.saveSession(

@@ -29,12 +29,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -75,6 +77,8 @@ import com.example.designsystem.InkOutlinedButton
 import com.example.designsystem.InkPrimaryButton
 import com.example.designsystem.InkSectionHeader
 import com.example.designsystem.InkTheme
+import androidx.compose.ui.layout.ContentScale
+import com.example.ui.components.HabitImageView
 import com.example.ui.components.PixelCharacterSprite
 import com.example.ui.theme.LocalCharacterCardColors
 import com.example.ui.theme.PixelFontFamily
@@ -90,9 +94,11 @@ fun TodayScreen(
     onOpenVideoUrl: (String) -> Unit,
     onAddManualHabit: () -> Unit,
     onOpenManageCategories: () -> Unit,
+    onOpenArchivedHabits: () -> Unit,
     onSelectCategoryFilter: (String?) -> Unit,
     onEditHabit: (ExerciseHabitEntity) -> Unit,
     onDeleteHabit: (ExerciseHabitEntity) -> Unit,
+    onOpenHabitGuide: (ExerciseHabitEntity) -> Unit,
     onOpenSessionDialog: (HabitWithTodayStatus) -> Unit,
     onToggleDoubleEffort: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -193,6 +199,18 @@ fun TodayScreen(
                         onOpenSermef = onOpenSermefTab
                     )
                 }
+                if (uiState.archivedHabits.isNotEmpty()) {
+                    item(key = "empty_archived_habits_cta") {
+                        InkOutlinedButton(
+                            text = "Ver archivados (${uiState.archivedHabits.size})",
+                            icon = Icons.Rounded.Archive,
+                            onClick = onOpenArchivedHabits,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("today_archived_habits_button")
+                        )
+                    }
+                }
             } else {
                 // Compact horizontal 50/50 quick actions (fixes truncation & saves vertical space)
                 item(key = "dual_quick_actions") {
@@ -253,6 +271,14 @@ fun TodayScreen(
                             onClick = onOpenManageCategories,
                             modifier = Modifier.testTag("today_manage_categories_chip")
                         )
+                        if (uiState.archivedHabits.isNotEmpty()) {
+                            InkFilterChip(
+                                label = "Archivados (${uiState.archivedHabits.size})",
+                                selected = false,
+                                onClick = onOpenArchivedHabits,
+                                modifier = Modifier.testTag("today_archived_habits_chip")
+                            )
+                        }
                     }
                 }
 
@@ -305,6 +331,7 @@ fun TodayScreen(
                             xpUnit = uiState.universe.xpUnit,
                             onToggleCheck = { onOpenSessionDialog(item) },
                             onToggleDoubleEffort = { onToggleDoubleEffort(item.habit.id) },
+                            onOpenGuide = { onOpenHabitGuide(item.habit) },
                             onOpenVideo = { onOpenVideoUrl(item.habit.sermefUrl) },
                             onComment = { onOpenSessionDialog(item) },
                             onEdit = { onEditHabit(item.habit) },
@@ -636,6 +663,7 @@ private fun HabitCard(
     xpUnit: String,
     onToggleCheck: () -> Unit,
     onToggleDoubleEffort: () -> Unit,
+    onOpenGuide: () -> Unit,
     onOpenVideo: () -> Unit,
     onComment: () -> Unit,
     onEdit: () -> Unit,
@@ -649,6 +677,8 @@ private fun HabitCard(
     val isExercise = item.habit.categoryName.equals(CATEGORY_EXERCISE, ignoreCase = true)
     val zone = BodyZone.fromKey(item.habit.bodyZone)
     val hasSermefLink = item.habit.sermefUrl.isNotBlank()
+    val hasImage = item.habit.imagePath.isNotBlank()
+    val hasGuide = hasImage || item.habit.notes.isNotBlank()
 
     InkCard(
         emphasized = isDone,
@@ -724,14 +754,50 @@ private fun HabitCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (item.habit.notes.isNotBlank()) {
-                        Text(
-                            text = item.habit.notes,
-                            style = InkTheme.typography.subtitle,
-                            color = colors.inkMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (item.habit.notes.isNotBlank() || hasImage) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shapes.control())
+                                .clickable(onClick = onOpenGuide)
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasImage) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(shapes.control())
+                                        .border(InkTheme.spacing.strokeDefault, colors.borderStrong, shapes.control())
+                                ) {
+                                    HabitImageView(
+                                        imagePath = item.habit.imagePath,
+                                        contentDescription = "Imagen de ${item.habit.title}",
+                                        maxDimension = 256,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            if (item.habit.notes.isNotBlank()) {
+                                Text(
+                                    text = item.habit.notes,
+                                    style = InkTheme.typography.subtitle,
+                                    color = colors.inkMuted,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Text(
+                                    text = "Toca para ver la imagen explicativa",
+                                    style = InkTheme.typography.caption,
+                                    color = colors.inkMuted,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -806,6 +872,31 @@ private fun HabitCard(
                                 text = "×2",
                                 style = InkTheme.typography.button.copy(fontWeight = FontWeight.ExtraBold),
                                 color = if (isDoubleEffort) colors.paper else colors.ink
+                            )
+                        }
+                    }
+
+                    if (hasGuide) {
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(shapes.control())
+                                .clickable(onClick = onOpenGuide)
+                                .padding(horizontal = 8.dp)
+                                .testTag("habit_guide_${item.habit.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MenuBook,
+                                contentDescription = null,
+                                tint = colors.ink,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Guía",
+                                style = InkTheme.typography.button,
+                                color = colors.ink
                             )
                         }
                     }

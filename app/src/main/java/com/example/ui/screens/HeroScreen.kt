@@ -24,8 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,14 +46,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.AchievementRuleEntity
+import com.example.data.local.PreferencesRepository
 import com.example.data.model.CharacterProgress
 import com.example.data.model.CharacterQuotes
 import com.example.data.model.EvaluatedAchievement
 import com.example.data.model.UniverseCharacter
 import com.example.data.model.UniverseTheme
+import com.example.data.repository.GamificationEngine
+import com.example.data.repository.TimeModePlan
 import com.example.designsystem.InkBadge
 import com.example.designsystem.InkCard
 import com.example.designsystem.InkDashedDivider
+import com.example.designsystem.InkFilterChip
 import com.example.designsystem.InkHairlineDivider
 import com.example.designsystem.InkIconButton
 import com.example.designsystem.InkOutlinedButton
@@ -70,6 +77,9 @@ fun HeroScreen(
     uiState: MainUiState,
     onSelectUniverse: (UniverseTheme) -> Unit,
     onSelectCharacter: (UniverseCharacter) -> Unit,
+    onSelectTimeModeDays: (Int) -> Unit,
+    onExportProgressClick: () -> Unit,
+    onOpenResetDialog: () -> Unit,
     onAddAchievementClick: () -> Unit,
     onEditAchievementClick: (AchievementRuleEntity) -> Unit,
     onToggleAchievementEnabled: (AchievementRuleEntity) -> Unit,
@@ -92,10 +102,22 @@ fun HeroScreen(
         InkPageHeader(
             title = stringResource(R.string.nav_hero),
             trailing = {
-                InkBadge(
-                    text = if (progress.isMaxLevel) "LVL ${progress.level} MAX" else "LVL ${progress.level}",
-                    inverted = true
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    InkBadge(
+                        text = if (progress.isMaxLevel) "LVL ${progress.level} MAX" else "LVL ${progress.level}",
+                        inverted = true
+                    )
+                    InkIconButton(
+                        icon = Icons.Rounded.RestartAlt,
+                        contentDescription = "Exportar o reiniciar progreso",
+                        bordered = true,
+                        onClick = onOpenResetDialog,
+                        modifier = Modifier.testTag("hero_open_reset_icon")
+                    )
+                }
             }
         )
         InkHairlineDivider()
@@ -129,6 +151,15 @@ fun HeroScreen(
                 CharacterLevelQuotesCard(
                     character = uiState.selectedCharacter,
                     currentLevel = progress.level
+                )
+            }
+
+            // Time Mode (30 / 45 / 60 days or Free mode, pure monochrome Ink)
+            item(key = "time_mode_card") {
+                TimeModeSelectorCard(
+                    plan = uiState.timeModePlan,
+                    xpUnit = uiState.universe.xpUnit,
+                    onSelectDays = onSelectTimeModeDays
                 )
             }
 
@@ -281,6 +312,136 @@ fun HeroScreen(
                         onDelete = { onDeleteAchievementClick(evaluated.rule) }
                     )
                 }
+            }
+
+            // Export plain text & selective/total reset card (Monochrome Ink)
+            item(key = "data_and_reset_card") {
+                DataAndResetCard(
+                    onExport = onExportProgressClick,
+                    onOpenReset = onOpenResetDialog
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeModeSelectorCard(
+    plan: TimeModePlan,
+    xpUnit: String,
+    onSelectDays: (Int) -> Unit
+) {
+    val colors = InkTheme.colors
+    val options = listOf(
+        30 to "30 días",
+        45 to "45 días",
+        60 to "60 días",
+        PreferencesRepository.TIME_MODE_FREE to "Libre"
+    )
+
+    InkCard(emphasized = true, contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = colors.ink,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Modo tiempo (Nv. 1 → Nv. ${UniverseTheme.MAX_CHARACTER_LEVEL})",
+                        style = InkTheme.typography.title.copy(fontWeight = FontWeight.Bold),
+                        color = colors.ink
+                    )
+                }
+                InkBadge(
+                    text = "+${plan.baseSessionXp} $xpUnit/ses.",
+                    inverted = true
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { (days, label) ->
+                    InkFilterChip(
+                        label = label,
+                        selected = plan.targetDays == days,
+                        onClick = { onSelectDays(days) },
+                        modifier = Modifier.testTag("time_mode_chip_$days")
+                    )
+                }
+            }
+
+            InkDashedDivider(alpha = 0.45f)
+
+            val summaryText = if (plan.isTimeMode) {
+                if (plan.activeHabitsCount > 0) {
+                    "Meta: ${plan.targetDays} días (${GamificationEngine.MAX_LEVEL_TOTAL_XP} $xpUnit). Con ${plan.activeHabitsCount} hábito(s) activo(s) (${plan.weeklySessions} ses./sem), cada sesión otorga ${plan.baseSessionXp} $xpUnit enteros (~${plan.estimatedDaysToMax} días cumpliendo todo). Si añades o quitas hábitos, se recalcula solo."
+                } else {
+                    "Meta: ${plan.targetDays} días (${GamificationEngine.MAX_LEVEL_TOTAL_XP} $xpUnit). Crea hábitos activos para ajustar automáticamente los $xpUnit enteros por sesión (base estimada: ${plan.baseSessionXp} $xpUnit/sesión)."
+                }
+            } else {
+                "Modo libre: cada sesión otorga 25 $xpUnit base (+10 comentario, +5 intenso, ×2 doble esfuerzo)."
+            }
+            Text(
+                text = summaryText,
+                style = InkTheme.typography.caption,
+                color = colors.inkMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun DataAndResetCard(
+    onExport: () -> Unit,
+    onOpenReset: () -> Unit
+) {
+    val colors = InkTheme.colors
+    InkCard(contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "COPIA DE SEGURIDAD Y REINICIO",
+                style = InkTheme.typography.sectionHeader,
+                color = colors.inkSecondary
+            )
+            Text(
+                text = "Exporta tus progresos en texto plano (.md) legible en cualquier editor o reinicia un hábito, un personaje o la app completa.",
+                style = InkTheme.typography.caption,
+                color = colors.inkMuted
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                InkOutlinedButton(
+                    text = "Exportar .md",
+                    icon = Icons.Rounded.Download,
+                    onClick = onExport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_export_markdown_button")
+                )
+                InkOutlinedButton(
+                    text = "Reiniciar...",
+                    icon = Icons.Rounded.RestartAlt,
+                    onClick = onOpenReset,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_open_reset_button")
+                )
             }
         }
     }
